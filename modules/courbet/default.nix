@@ -125,6 +125,7 @@ in
   imports = [
     ./audio.nix
     ./bluetooth-debug.nix
+    ./camera.nix
     ./charge-limit.nix
     ./gpu.nix
     ./ipa.nix
@@ -201,7 +202,6 @@ in
     RebootWatchdogSec = "30s";
     RuntimeWatchdogSec = "30s";
     RuntimeWatchdogPreSec = "10s";
-    RuntimeWatchdogPreGovernor = "panic";
   };
 
   fileSystems = {
