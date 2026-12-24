@@ -1,0 +1,290 @@
+From c482b9f2fc821f61eb2a3b970b3aee3b9a43648d Mon Sep 17 00:00:00 2001
+From: ElXreno <elxreno@gmail.com>
+Date: Thu, 24 Dec 2026 08:21:05 +0300
+Subject: [PATCH 2/3] feat(pxe): add arrow-key bootmenu navigation
+
+---
+ boot/pxe_utils.c | 223 ++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 211 insertions(+), 12 deletions(-)
+
+diff --git a/boot/pxe_utils.c b/boot/pxe_utils.c
+index 836e4eb526c..93fd8a34ba7 100644
+--- a/boot/pxe_utils.c
++++ b/boot/pxe_utils.c
+@@ -6,6 +6,7 @@
+ 
+ #define LOG_CATEGORY	LOGC_BOOT
+ 
++#include <ansi.h>
+ #include <bootflow.h>
+ #include <command.h>
+ #include <dm.h>
+@@ -1628,9 +1629,189 @@ static void boot_unattempted_labels(struct pxe_context *ctx,
+ 	}
+ }
+ 
+-void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
++#define PXE_MENU_MAX_VISIBLE 40
++
++static int pxe_menu_bootmenu_choice(struct pxe_menu *cfg,
++				    struct pxe_label **choicep)
++{
++	struct pxe_label **labels;
++	struct pxe_label *label;
++	struct list_head *pos;
++	struct bootmenu_data bm;
++	struct cli_ch_state cch;
++	const char *label_override;
++	const char *title;
++	int n = 0, total, vis, top = 0;
++	int default_idx = 0, override_idx = -1;
++	bool need_redraw = true;
++	int ret = -EINTR;
++
++	list_for_each(pos, &cfg->labels)
++		n++;
++
++	if (!n)
++		return -ENOENT;
++
++	labels = calloc(n, sizeof(*labels));
++	if (!labels)
++		return -ENOMEM;
++
++	label_override = env_get("pxe_label_override");
++
++	n = 0;
++	list_for_each(pos, &cfg->labels) {
++		label = list_entry(pos, struct pxe_label, list);
++		snprintf(label->num, sizeof(label->num), "%d", n + 1);
++		labels[n] = label;
++		if (cfg->default_label &&
++		    !strcmp(label->name, cfg->default_label))
++			default_idx = n;
++		if (label_override && !strcmp(label->name, label_override))
++			override_idx = n;
++		n++;
++	}
++
++	if (override_idx >= 0)
++		default_idx = override_idx;
++
++	if (!cfg->prompt) {
++		*choicep = labels[default_idx];
++		free(labels);
++		return 1;
++	}
++
++	total = n + 1;
++	vis = min(total, PXE_MENU_MAX_VISIBLE);
++
++	bm.delay = cfg->timeout > 0 ? DIV_ROUND_UP(cfg->timeout, 10) : -1;
++	bm.active = default_idx;
++	bm.last_active = -1;
++	bm.count = vis;
++	bm.first = NULL;
++
++	if (bm.active >= vis)
++		top = bm.active - vis + 1;
++
++	title = (cfg->title && cfg->title[0] && cfg->title[0] != '-') ?
++		cfg->title : "NixOS Boot Menu";
++
++	cli_ch_init(&cch);
++
++	puts(ANSI_CURSOR_HIDE);
++	puts(ANSI_CLEAR_CONSOLE);
++	printf(ANSI_CURSOR_POSITION, 2, 3);
++	printf("*** %.56s ***", title);
++	printf(ANSI_CURSOR_POSITION, vis + 6, 3);
++	puts("Vol Up/Down: move, Power: select");
++
++	while (1) {
++		enum bootmenu_key key;
++		int i;
++
++		if (need_redraw) {
++			for (i = 0; i < vis; i++) {
++				int idx = top + i;
++				const char *text;
++				char keych;
++
++				printf(ANSI_CURSOR_POSITION, i + 4, 1);
++				puts(ANSI_CLEAR_LINE);
++				printf(ANSI_CURSOR_POSITION, i + 4, 2);
++
++				if (idx == bm.active)
++					puts(ANSI_COLOR_REVERSE);
++
++				if (idx < n) {
++					text = labels[idx]->menu ?
++					       labels[idx]->menu :
++					       labels[idx]->name;
++					if (idx < 9)
++						keych = '1' + idx;
++					else if (idx < 35)
++						keych = 'a' + idx - 9;
++					else
++						keych = ' ';
++				} else {
++					text = "Back / Rescue menu";
++					keych = '0';
++				}
++
++				printf("%c %c. %.58s",
++				       idx == bm.active ? '>' : ' ',
++				       keych, text);
++
++				if (idx == bm.active)
++					puts(ANSI_COLOR_RESET);
++			}
++
++			if (total > vis) {
++				printf(ANSI_CURSOR_POSITION, vis + 4, 1);
++				puts(ANSI_CLEAR_LINE);
++				printf(ANSI_CURSOR_POSITION, vis + 4, 3);
++				printf("[%d-%d / %d]", top + 1, top + vis, total);
++			}
++
++			need_redraw = false;
++		}
++
++		if (bm.delay >= 0)
++			key = bootmenu_autoboot_loop(&bm, &cch);
++		else
++			key = bootmenu_loop(&bm, &cch);
++
++		switch (key) {
++		case BKEY_UP:
++			if (bm.active > 0) {
++				bm.active--;
++				if (bm.active < top)
++					top = bm.active;
++				need_redraw = true;
++			}
++			break;
++		case BKEY_DOWN:
++			if (bm.active < total - 1) {
++				bm.active++;
++				if (bm.active >= top + vis)
++					top = bm.active - vis + 1;
++				need_redraw = true;
++			}
++			break;
++		case BKEY_SHORTCUT:
++			if (cch.shortcut_key < 0) {
++				ret = -EINTR;
++				goto out;
++			}
++			if (cch.shortcut_key >= n)
++				break;
++			bm.active = cch.shortcut_key;
++			fallthrough;
++		case BKEY_SELECT:
++			if (bm.active == n) {
++				ret = -EINTR;
++				goto out;
++			}
++			*choicep = labels[bm.active];
++			ret = 1;
++			goto out;
++		case BKEY_QUIT:
++			ret = -EINTR;
++			goto out;
++		default:
++			break;
++		}
++	}
++
++out:
++	puts(ANSI_CURSOR_SHOW);
++	puts(ANSI_CLEAR_CONSOLE);
++	printf(ANSI_CURSOR_POSITION, 1, 1);
++	free(labels);
++	return ret;
++}
++
++static int handle_pxe_menu_rc(struct pxe_context *ctx, struct pxe_menu *cfg)
+ {
+-	void *choice;
++	void *choice = NULL;
+ 	struct menu *m;
+ 	int err;
+ 
+@@ -1655,12 +1836,19 @@ void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
+ 		}
+ 	}
+ 
+-	m = pxe_menu_to_menu(cfg);
+-	if (!m)
+-		return;
++	if (IS_ENABLED(CONFIG_BUTTON_KEYBOARD) && IS_ENABLED(CONFIG_CMD_BOOTMENU)) {
++		struct pxe_label *sel = NULL;
+ 
+-	err = menu_get_choice(m, &choice);
+-	menu_destroy(m);
++		err = pxe_menu_bootmenu_choice(cfg, &sel);
++		choice = sel;
++	} else {
++		m = pxe_menu_to_menu(cfg);
++		if (!m)
++			return -ENOMEM;
++
++		err = menu_get_choice(m, &choice);
++		menu_destroy(m);
++	}
+ 
+ 	/*
+ 	 * err == 1 means we got a choice back from menu_get_choice.
+@@ -1676,12 +1864,20 @@ void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
+ 	if (err == 1) {
+ 		err = label_boot(ctx, choice);
+ 		if (!err)
+-			return;
++			return 0;
++		if (cfg->prompt && cfg->timeout == 0)
++			return 1;
+ 	} else if (err != -ENOENT) {
+-		return;
++		return err == -EINTR ? 0 : 1;
+ 	}
+ 
+ 	boot_unattempted_labels(ctx, cfg);
++	return 1;
++}
++
++void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
++{
++	handle_pxe_menu_rc(ctx, cfg);
+ }
+ 
+ int pxe_setup_ctx(struct pxe_context *ctx, struct cmd_tbl *cmdtp,
+@@ -1725,6 +1921,7 @@ void pxe_destroy_ctx(struct pxe_context *ctx)
+ int pxe_process(struct pxe_context *ctx, ulong pxefile_addr_r, bool prompt)
+ {
+ 	struct pxe_menu *cfg;
++	int ret;
+ 
+ 	cfg = parse_pxefile(ctx, pxefile_addr_r);
+ 	if (!cfg) {
+@@ -1732,12 +1929,14 @@ int pxe_process(struct pxe_context *ctx, ulong pxefile_addr_r, bool prompt)
+ 		return 1;
+ 	}
+ 
+-	if (prompt)
++	if (prompt) {
+ 		cfg->prompt = 1;
++		cfg->timeout = 0;
++	}
+ 
+-	handle_pxe_menu(ctx, cfg);
++	ret = handle_pxe_menu_rc(ctx, cfg);
+ 
+ 	destroy_pxe_menu(cfg);
+ 
+-	return 0;
++	return ret;
+ }
+-- 
+2.56.1
+

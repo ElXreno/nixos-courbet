@@ -1,0 +1,78 @@
+From 43413580c7525711c305b1fff2a8855ae2a31a9b Mon Sep 17 00:00:00 2001
+From: ElXreno <elxreno@gmail.com>
+Date: Thu, 24 Dec 2026 08:21:05 +0300
+Subject: [PATCH 3/3] feat(courbet): add config and NixOS extlinux env
+
+---
+ board/qualcomm/courbet.env | 37 +++++++++++++++++++++++++++++++++++++
+ configs/courbet.config     | 14 ++++++++++++++
+ 2 files changed, 51 insertions(+)
+ create mode 100644 board/qualcomm/courbet.env
+ create mode 100644 configs/courbet.config
+
+diff --git a/board/qualcomm/courbet.env b/board/qualcomm/courbet.env
+new file mode 100644
+index 00000000000..21da68a9997
+--- /dev/null
++++ b/board/qualcomm/courbet.env
+@@ -0,0 +1,37 @@
++bootdelay=0
++bootretry=1
++stdin=serial,button-kbd
++stdout=serial,vidconsole
++stderr=serial,vidconsole
++
++rootpart=0#userdata
++extlinux_conf=/root/boot/extlinux/extlinux.conf
++
++fastboot=fastboot -l $fastboot_addr_r usb 0
++
++preboot=scsi scan
++
++serial_gadget=setenv stdin serial,button-kbd,usbacm; setenv stdout serial,vidconsole,usbacm; setenv stderr serial,vidconsole,usbacm; setenv bootretry -1; echo Enabled U-Boot console serial gadget
++
++boot_nixos=sysboot scsi ${rootpart} any ${pxefile_addr_r} ${extlinux_conf}
++boot_nixos_menu=sysboot -p scsi ${rootpart} any ${pxefile_addr_r} ${extlinux_conf}
++
++bootcmd=if run boot_nixos; then run menucmd; else echo "NixOS boot failed"; pause; run menucmd; fi
++
++menucmd=setenv bootcmd run menucmd; bootmenu -1
++
++bootmenu_0=Select NixOS generation=if run boot_nixos_menu; then true; else pause; fi
++bootmenu_1=Boot default NixOS=if run boot_nixos; then true; else pause; fi
++bootmenu_2=Enable fastboot mode=run fastboot
++bootmenu_3=Enable USB serial console=run serial_gadget
++bootmenu_4=Enable USB mass storage=echo "Press any key to exit UMS mode"; ums 0 scsi 0
++bootmenu_5=List btrfs /root/boot=btrsubvol scsi ${rootpart}; ls scsi ${rootpart} /root/boot; ls scsi ${rootpart} /root/boot/extlinux; pause
++bootmenu_6=Dump ABL bootargs=fdt addr ${fdtcontroladdr}; fdt print /chosen bootargs; pause
++bootmenu_7=Board info=bdinfo; pause
++bootmenu_8=Drop to shell=setenv bootretry -1
++bootmenu_9=Reboot=reset
++
++button_cmd_0_name=Volume Down
++button_cmd_0=run menucmd
++button_cmd_1_name=Volume Up
++button_cmd_1=run fastboot
+diff --git a/configs/courbet.config b/configs/courbet.config
+new file mode 100644
+index 00000000000..ebc0b9d7513
+--- /dev/null
++++ b/configs/courbet.config
+@@ -0,0 +1,14 @@
++CONFIG_DEFAULT_DEVICE_TREE="qcom/sm7150-xiaomi-courbet"
++CONFIG_ENV_DEFAULT_ENV_TEXT_FILE="board/qualcomm/courbet.env"
++CONFIG_SYS_CBSIZE=2048
++CONFIG_SYS_BOOTM_LEN=0x8000000
++CONFIG_FS_BTRFS=y
++CONFIG_CMD_BTRFS=y
++CONFIG_CMD_SYSBOOT=y
++CONFIG_CMD_BOOTI=y
++CONFIG_CMD_FDT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_CMD_PART=y
++CONFIG_GZIP=y
++CONFIG_OF_LIBFDT_OVERLAY=y
++# CONFIG_EFI_CAPSULE_ON_DISK_EARLY is not set
+-- 
+2.56.1
+

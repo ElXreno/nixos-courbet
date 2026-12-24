@@ -36,7 +36,25 @@
     "root": {
       "inputs": {
         "linux": "linux",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "u-boot": "u-boot"
+      }
+    },
+    "u-boot": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1764705078,
+        "narHash": "sha256-45eqrNtMx90Y1SPueJSY2I4ELbb+OjetSa41IO10Hn0=",
+        "owner": "sm7150-mainline",
+        "repo": "u-boot",
+        "rev": "f8c04469e8284aa2f1691a30aa3b7dc59fa0b8cd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sm7150-mainline",
+        "ref": "tauchgang",
+        "repo": "u-boot",
+        "type": "github"
       }
     }
   },

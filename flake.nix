@@ -5,10 +5,19 @@
       url = "github:ElXreno/linux/courbet-7.3";
       flake = false;
     };
+    u-boot = {
+      url = "github:sm7150-mainline/u-boot/tauchgang";
+      flake = false;
+    };
   };
 
   outputs =
-    { nixpkgs, linux, ... }:
+    {
+      nixpkgs,
+      linux,
+      u-boot ? null,
+      ...
+    }:
     let
       inherit (nixpkgs) lib;
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
@@ -26,6 +35,11 @@
       kernel = import ./kernel {
         inherit pkgs llvm kbuildFlags;
         src = linux;
+      };
+
+      uboot = import ./u-boot {
+        inherit pkgs;
+        src = u-boot;
       };
 
       bringup = import ./bringup {
@@ -62,6 +76,10 @@
         boot-img = bringup.bootImg;
         bringup-initramfs = bringup.initramfs;
         bringup-initramfs-bare = bringup.initramfsBare;
+      }
+      // lib.optionalAttrs (u-boot != null) {
+        u-boot = uboot.uboot;
+        u-boot-img = uboot.ubootImg;
       };
 
       devShells.x86_64-linux.kernel = pkgs.mkShell {

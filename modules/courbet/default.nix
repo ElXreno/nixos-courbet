@@ -1,21 +1,6 @@
 { kernel }:
 { lib, pkgs, ... }:
 let
-  bootimg = import ../../bootimg.nix;
-
-  partition = ''
-    partition() {
-      for u in /sys/class/block/*/uevent; do
-        if grep -qx "PARTNAME=$1" "$u"; then
-          echo "/dev/$(basename "$(dirname "$u")")"
-          return
-        fi
-      done
-      echo "partition $1 not found" >&2
-      return 1
-    }
-  '';
-
   remoteprocFirmware =
     pkgs.runCommand "courbet-remoteproc-firmware" { passthru.compressFirmware = false; }
       ''
@@ -125,6 +110,7 @@ in
   imports = [
     ./audio.nix
     ./bluetooth-debug.nix
+    ./bootloader.nix
     ./camera.nix
     ./charge-limit.nix
     ./gpu.nix
@@ -160,36 +146,7 @@ in
       };
       includeDefaultModules = false;
     };
-
-    loader = {
-      grub.enable = false;
-      external = {
-        enable = true;
-        installHook = pkgs.writeShellScript "install-courbet-bootimg" ''
-          set -euo pipefail
-          export PATH=${
-            lib.makeBinPath [
-              pkgs.coreutils
-              pkgs.diffutils
-              pkgs.gnugrep
-            ]
-          }
-          ${partition}
-          img=$(mktemp)
-          trap 'rm -f "$img"' EXIT
-          ${bootimg.fromSystem "${pkgs.android-tools}/bin/mkbootimg" "$1" "$img"}
-          dev=$(partition boot)
-          if ! cmp -s -n "$(stat -c %s "$img")" "$img" "$dev"; then
-            dd if="$img" of="$dev" bs=4M conv=fsync status=none
-          fi
-        '';
-      };
-    };
   };
-
-  system.boot.loader.kernelFile = "Image.gz";
-
-  hardware.deviceTree.enable = true;
 
   console = {
     earlySetup = true;
