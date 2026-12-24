@@ -2,7 +2,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     linux = {
-      url = "github:ElXreno/linux/courbet-7.4";
+      url = "git+https://github.com/ElXreno/linux?ref=courbet-7.4&shallow=1";
       flake = false;
     };
     u-boot = {

@@ -3,18 +3,19 @@
     "linux": {
       "flake": false,
       "locked": {
-        "lastModified": 1798092125,
-        "narHash": "sha256-u2YtY97te8Oeygm06c2q/xL0tuTBrt3fAiFX71s7A0g=",
-        "owner": "ElXreno",
-        "repo": "linux",
-        "rev": "68c7957a7cecc8b14354501366c7c2846a842ac6",
-        "type": "github"
+        "lastModified": 1798101074,
+        "narHash": "sha256-9WPNWB09qfXSbO5zKgqkkXozNlbgNCRBARNCXe5oNnY=",
+        "ref": "courbet-7.4",
+        "rev": "ab87b7f9894ebdcd8922b6e51be857d7583232e7",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/ElXreno/linux"
       },
       "original": {
-        "owner": "ElXreno",
         "ref": "courbet-7.4",
-        "repo": "linux",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/ElXreno/linux"
       }
     },
     "nixpkgs": {
