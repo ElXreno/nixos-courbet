@@ -1,0 +1,26 @@
+diff --git a/quicksettings/flashlight/flashlightutil.cpp b/quicksettings/flashlight/flashlightutil.cpp
+index c7730d2..44cd57a 100644
+--- a/quicksettings/flashlight/flashlightutil.cpp
++++ b/quicksettings/flashlight/flashlightutil.cpp
+@@ -118,14 +118,16 @@ void FlashlightUtil::findTorchDevice()
+         qInfo() << "Found flashlight device : " << path;
+ 
+         const char *color = udev_device_get_sysattr_value(device, "color");
+-
+-        if (color == nullptr) {
++        if (color != nullptr) {
++            qInfo() << "Flash color : " << color;
++            if (std::strcmp(color, "white") == 0) {
++                break;
++            }
+             continue;
+         }
+ 
+-        qInfo() << "Flash color : " << color;
+-
+-        if (std::strcmp(color, "white") == 0) {
++        const char *sysname = udev_device_get_sysname(device);
++        if (sysname != nullptr && std::strncmp(sysname, "white:", 6) == 0) {
+             break;
+         }
+     }

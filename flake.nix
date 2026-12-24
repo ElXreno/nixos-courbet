@@ -64,6 +64,19 @@
     {
       nixosModules.default = import ./modules/courbet { inherit kernel; };
 
+      overlays.plasma-mobile = _final: prev: {
+        kdePackages = prev.kdePackages.overrideScope (
+          _kfinal: kprev: {
+            plasma-mobile = kprev.plasma-mobile.overrideAttrs (prevAttrs: {
+              patches = (prevAttrs.patches or [ ]) ++ [
+                ./patches/plasma-mobile-actiondrawer-quicksettings.patch
+                ./patches/plasma-mobile-flashlight-white-sysname.patch
+              ];
+            });
+          }
+        );
+      };
+
       lib.mkBootImg =
         buildPkgs: system:
         buildPkgs.runCommand "boot.img" { } (

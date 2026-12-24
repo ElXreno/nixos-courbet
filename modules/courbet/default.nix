@@ -116,7 +116,9 @@ in
     ./gpu.nix
     ./haptics.nix
     ./ipa.nix
+    ./irq-affinity.nix
     ./panel.nix
+    ./plasma.nix
     ./sensors.nix
   ];
 

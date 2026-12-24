@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 let
   ucm2 = pkgs.runCommand "courbet-ucm2" { } ''
     cp -rs --no-preserve=mode ${pkgs.alsa-ucm-conf}/share/alsa/ucm2 $out
@@ -7,6 +7,8 @@ let
   '';
 in
 {
+  security.rtkit.enable = lib.mkDefault true;
+
   environment.variables.ALSA_CONFIG_UCM2 = "${ucm2}";
 
   systemd.user.services = {

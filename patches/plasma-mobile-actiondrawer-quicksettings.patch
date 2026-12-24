@@ -1,0 +1,161 @@
+diff --git a/components/mobileshell/qml/actiondrawer/ActionDrawer.qml b/components/mobileshell/qml/actiondrawer/ActionDrawer.qml
+index cbe4228..02e989a 100644
+--- a/components/mobileshell/qml/actiondrawer/ActionDrawer.qml
++++ b/components/mobileshell/qml/actiondrawer/ActionDrawer.qml
+@@ -98,7 +98,7 @@ Item {
+     /**
+      * The mode of the action drawer (portrait or landscape).
+      */
+-    property int mode: (height > width && width <= largePortraitThreshold) ? MobileShell.ActionDrawer.Portrait : MobileShell.ActionDrawer.Landscape
++    property int mode: (height > width && width <= largePortraitThreshold) ? ActionDrawer.Portrait : ActionDrawer.Landscape
+ 
+     /**
+      * At some point, even if the screen is technically portrait, if we have a ton of width it'd be best to just show the landscape mode.
+diff --git a/components/mobileshell/qml/actiondrawer/private/QuickSettings.qml b/components/mobileshell/qml/actiondrawer/private/QuickSettings.qml
+index f9b5536..4b8ed13 100644
+--- a/components/mobileshell/qml/actiondrawer/private/QuickSettings.qml
++++ b/components/mobileshell/qml/actiondrawer/private/QuickSettings.qml
+@@ -29,10 +29,10 @@ Item {
+ 
+     required property QS.QuickSettingsModel quickSettingsModel
+ 
+-    readonly property real columns: Math.round(Math.min(6, Math.max(ShellSettings.Settings.quickSettingsColumns, width / intendedColumnWidth)))
+-    readonly property real columnWidth: Math.floor(width / columns)
+-    readonly property int minimizedColumns: Math.round(Math.min(8, Math.max(5, width / intendedMinimizedColumnWidth)))
+-    readonly property real minimizedColumnWidth: Math.floor(width / minimizedColumns)
++    readonly property real columns: Math.round(Math.min(6, Math.max(ShellSettings.Settings.quickSettingsColumns, Math.max(0, width) / intendedColumnWidth)))
++    readonly property real columnWidth: Math.max(0, Math.floor(Math.max(0, width) / columns))
++    readonly property int minimizedColumns: Math.round(Math.min(8, Math.max(5, Math.max(0, width) / intendedMinimizedColumnWidth)))
++    readonly property real minimizedColumnWidth: Math.max(0, Math.floor(Math.max(0, width) / minimizedColumns))
+ 
+     readonly property real rowHeight: columnWidth * 0.7
+     readonly property real fullHeight: fullView.implicitHeight
+@@ -43,15 +43,18 @@ Item {
+ 
+     property real fullViewProgress: 1
+ 
+-    readonly property int columnCount: Math.floor(width/columnWidth)
++    readonly property int columnCount: columnWidth > 0 ? Math.floor(Math.max(0, width) / columnWidth) : 0
+     readonly property int rowCount: {
++        if (columnCount <= 0 || rowHeight <= 0 || Window.height <= 0 || quickSettingsCount <= 0) {
++            return 0;
++        }
+         let totalRows = Math.ceil(quickSettingsCount / columnCount);
+         let maxRows = 5; // more than 5 is just disorienting
+         let targetRows = Math.floor(Window.height * 0.65 / rowHeight);
+-        return Math.min(maxRows, Math.min(totalRows, targetRows));
++        return Math.max(0, Math.min(maxRows, Math.min(totalRows, targetRows)));
+     }
+ 
+-    readonly property int pageSize: rowCount * columnCount
++    readonly property int pageSize: Math.max(0, rowCount * columnCount)
+     readonly property int quickSettingsCount: quickSettingsModel.count
+ 
+     readonly property alias brightnessPressedValue: brightnessItem.brightnessPressedValue
+@@ -86,7 +89,7 @@ Item {
+             id: repeater
+             model: QS.PaginateModel {
+                 sourceModel: root.quickSettingsModel
+-                pageSize: Math.min(root.pageSize, root.minimizedColumns) // HACK: just root.minimizedColumns appears to end up with an empty model?
++                pageSize: Math.max(0, Math.min(root.pageSize, root.minimizedColumns)) // HACK: just root.minimizedColumns appears to end up with an empty model?
+             }
+             delegate: MobileShell.BaseItem {
+                 required property var modelData
+@@ -99,12 +102,12 @@ Item {
+                 contentItem: QuickSettingsMinimizedDelegate {
+                     restrictedPermissions: actionDrawer.restrictedPermissions
+ 
+-                    text: modelData.text
+-                    status: modelData.status
+-                    icon: modelData.icon
+-                    enabled: modelData.enabled
+-                    settingsCommand: modelData.settingsCommand
+-                    toggleFunction: modelData.toggle
++                    text: modelData ? modelData.text : ""
++                    status: modelData ? modelData.status : ""
++                    icon: modelData ? modelData.icon : ""
++                    enabled: modelData ? modelData.enabled : false
++                    settingsCommand: modelData ? modelData.settingsCommand : ""
++                    toggleFunction: modelData ? modelData.toggle : null
+ 
+                     onCloseRequested: {
+                         actionDrawer.close();
+@@ -140,7 +143,7 @@ Item {
+                 Layout.preferredHeight: rowCount * rowHeight
+ 
+                 Repeater {
+-                    model: Math.ceil(quickSettingsCount / pageSize)
++                    model: pageSize > 0 ? Math.ceil(quickSettingsCount / pageSize) : 0
+                     delegate: Flow {
+                         id: flow
+                         spacing: 0
+@@ -164,12 +167,12 @@ Item {
+                                     animationsEnabled: ShellSettings.Settings.animationsEnabled && actionDrawer.intendedToBeVisible && root.fullViewProgress > 0 && flow.index === swipeView.currentIndex
+                                     restrictedPermissions: actionDrawer.restrictedPermissions
+ 
+-                                    text: modelData.text
+-                                    status: modelData.status
+-                                    icon: modelData.icon
+-                                    enabled: modelData.enabled
+-                                    settingsCommand: modelData.settingsCommand
+-                                    toggleFunction: modelData.toggle
++                                    text: modelData ? modelData.text : ""
++                                    status: modelData ? modelData.status : ""
++                                    icon: modelData ? modelData.icon : ""
++                                    enabled: modelData ? modelData.enabled : false
++                                    settingsCommand: modelData ? modelData.settingsCommand : ""
++                                    toggleFunction: modelData ? modelData.toggle : null
+ 
+                                     onCloseRequested: {
+                                         actionDrawer.close();
+diff --git a/components/mobileshell/shellutil.cpp b/components/mobileshell/shellutil.cpp
+index a036cb8..d55131d 100644
+--- a/components/mobileshell/shellutil.cpp
++++ b/components/mobileshell/shellutil.cpp
+@@ -101,13 +101,16 @@ void ShellUtil::setInputTransparent(QQuickWindow *window, bool transparent)
+         return;
+     }
+ 
+-    Qt::WindowFlags flags = window->flags();
++    const Qt::WindowFlags oldFlags = window->flags();
++    Qt::WindowFlags flags = oldFlags;
+     if (transparent) {
+         flags |= Qt::WindowTransparentForInput;
+     } else {
+         flags &= ~Qt::WindowTransparentForInput;
+     }
+-    window->setFlags(flags);
++    if (flags != oldFlags) {
++        window->setFlags(flags);
++    }
+ }
+ 
+ void ShellUtil::setWindowLayer(QQuickWindow *window, LayerShellQt::Window::Layer layer)
+diff --git a/components/quicksettingsplugin/paginatemodel.cpp b/components/quicksettingsplugin/paginatemodel.cpp
+index 9e442e4..d6a73bb 100644
+--- a/components/quicksettingsplugin/paginatemodel.cpp
++++ b/components/quicksettingsplugin/paginatemodel.cpp
+@@ -47,6 +47,7 @@ int PaginateModel::pageSize() const
+ 
+ void PaginateModel::setPageSize(int count)
+ {
++    count = qMax(0, count);
+     if (count != d->m_pageSize) {
+         const int oldSize = rowsByPageSize(d->m_pageSize);
+         const int newSize = rowsByPageSize(count);
+@@ -119,7 +120,14 @@ QHash<int, QByteArray> PaginateModel::roleNames() const
+ 
+ int PaginateModel::rowsByPageSize(int size) const
+ {
+-    return d->m_hasStaticRowCount ? size : !d->m_sourceModel ? 0 : qMin(d->m_sourceModel->rowCount() - d->m_firstItem, size);
++    const int clampedSize = qMax(0, size);
++    if (d->m_hasStaticRowCount) {
++        return clampedSize;
++    }
++    if (!d->m_sourceModel) {
++        return 0;
++    }
++    return qMax(0, qMin(d->m_sourceModel->rowCount() - d->m_firstItem, clampedSize));
+ }
+ 
+ int PaginateModel::rowCount(const QModelIndex &parent) const
