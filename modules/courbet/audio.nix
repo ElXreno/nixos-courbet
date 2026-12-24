@@ -22,4 +22,13 @@ in
       }
     ];
   };
+
+  services.pipewire.wireplumber.extraConfig."52-courbet-mic" = {
+    "monitor.alsa.rules" = [
+      {
+        matches = [ { "node.name" = "~alsa_input.platform-sound.*"; } ];
+        actions.update-props."audio.format" = "S16LE";
+      }
+    ];
+  };
 }
