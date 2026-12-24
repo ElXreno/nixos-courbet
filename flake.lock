@@ -3,16 +3,16 @@
     "linux": {
       "flake": false,
       "locked": {
-        "lastModified": 1791086594,
-        "narHash": "sha256-OJEiOeaYyrEmRKyXD0irubt43XzLunBEdyLAwfaeGrk=",
+        "lastModified": 1798092125,
+        "narHash": "sha256-u2YtY97te8Oeygm06c2q/xL0tuTBrt3fAiFX71s7A0g=",
         "owner": "ElXreno",
         "repo": "linux",
-        "rev": "c0f2fd4b64c6a739a304efc35b5a500ef4a0030d",
+        "rev": "68c7957a7cecc8b14354501366c7c2846a842ac6",
         "type": "github"
       },
       "original": {
         "owner": "ElXreno",
-        "ref": "courbet-7.3",
+        "ref": "courbet-7.4",
         "repo": "linux",
         "type": "github"
       }
