@@ -1,0 +1,169 @@
+diff -ruN a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+--- a/src/iio-sensor-proxy.c	2026-12-24 07:44:44.326394018 +0300
++++ b/src/iio-sensor-proxy.c	2026-12-24 07:44:44.353394363 +0300
+@@ -33,6 +33,7 @@
+ #define SENSOR_PROXY_COMPASS_IFACE_NAME SENSOR_PROXY_DBUS_NAME ".Compass"
+ 
+ #define NUM_SENSOR_TYPES DRIVER_TYPE_PROXIMITY + 1
++#define ORIENTATION_DWELL_MS 500
+ 
+ typedef struct {
+ 	GMainLoop *loop;
+@@ -54,6 +55,8 @@
+ 
+ 	/* Accelerometer */
+ 	OrientationUp previous_orientation;
++	OrientationUp pending_orientation;
++	guint         orientation_dwell_id;
+ 	Tilt          previous_tilt;
+ 
+ 	/* Light */
+@@ -427,6 +430,10 @@
+ 	    DEVICE_FOR_TYPE(driver_type) &&
+ 	    g_hash_table_size (ht) == 0) {
+ 		SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
++		if (driver_type == DRIVER_TYPE_ACCEL) {
++			g_clear_handle_id (&data->orientation_dwell_id, g_source_remove);
++			data->pending_orientation = ORIENTATION_UNDEFINED;
++		}
+ 		driver_set_polling (sensor_device, FALSE);
+ 	}
+ }
+@@ -864,6 +871,38 @@
+ }
+ 
+ static void
++clear_orientation_dwell (SensorData *data)
++{
++	g_clear_handle_id (&data->orientation_dwell_id, g_source_remove);
++	data->pending_orientation = ORIENTATION_UNDEFINED;
++}
++
++static gboolean
++orientation_dwell_cb (gpointer user_data)
++{
++	SensorData *data = user_data;
++	OrientationUp tmp;
++
++	data->orientation_dwell_id = 0;
++
++	if (data->pending_orientation == ORIENTATION_UNDEFINED ||
++	    data->pending_orientation == data->previous_orientation) {
++		data->pending_orientation = ORIENTATION_UNDEFINED;
++		return G_SOURCE_REMOVE;
++	}
++
++	tmp = data->previous_orientation;
++	data->previous_orientation = data->pending_orientation;
++	data->pending_orientation = ORIENTATION_UNDEFINED;
++	send_dbus_event (data, PROP_ACCELEROMETER_ORIENTATION);
++	g_debug ("Emitted orientation changed: from %s to %s",
++		 orientation_to_string (tmp),
++		 orientation_to_string (data->previous_orientation));
++
++	return G_SOURCE_REMOVE;
++}
++
++static void
+ accel_changed_func (SensorDevice *sensor_device,
+ 		    gpointer      readings_data,
+ 		    gpointer      user_data)
+@@ -882,15 +921,27 @@
+ 					readings->accel_x, readings->accel_y, readings->accel_z,
+ 					readings->scale);
+ 
+-	if (data->previous_orientation != orientation) {
+-		OrientationUp tmp;
+-
+-		tmp = data->previous_orientation;
+-		data->previous_orientation = orientation;
+-		send_dbus_event (data, PROP_ACCELEROMETER_ORIENTATION);
+-		g_debug ("Emitted orientation changed: from %s to %s",
+-			 orientation_to_string (tmp),
+-			 orientation_to_string (data->previous_orientation));
++	if (data->previous_orientation == ORIENTATION_UNDEFINED) {
++		if (orientation != ORIENTATION_UNDEFINED) {
++			clear_orientation_dwell (data);
++			data->previous_orientation = orientation;
++			send_dbus_event (data, PROP_ACCELEROMETER_ORIENTATION);
++			g_debug ("Emitted orientation changed: from %s to %s",
++				 orientation_to_string (ORIENTATION_UNDEFINED),
++				 orientation_to_string (data->previous_orientation));
++		}
++	} else if (orientation == data->previous_orientation) {
++		clear_orientation_dwell (data);
++	} else if (orientation != data->pending_orientation) {
++		clear_orientation_dwell (data);
++		data->pending_orientation = orientation;
++		data->orientation_dwell_id = g_timeout_add (ORIENTATION_DWELL_MS,
++							    orientation_dwell_cb,
++							    data);
++		g_debug ("Deferring orientation change from %s to %s for %u ms",
++			 orientation_to_string (data->previous_orientation),
++			 orientation_to_string (orientation),
++			 ORIENTATION_DWELL_MS);
+ 	}
+ 
+ 	tilt = tilt_calc (data->previous_tilt,
+@@ -1019,6 +1070,8 @@
+ 	if (data == NULL)
+ 		return;
+ 
++	clear_orientation_dwell (data);
++
+ 	if (data->name_id != 0) {
+ 		g_bus_unown_name (data->name_id);
+ 		data->name_id = 0;
+@@ -1063,6 +1116,8 @@
+ 					 driver_type_to_str (i),
+ 					 g_udev_device_get_sysfs_path (dev));
+ 
++				if (i == DRIVER_TYPE_ACCEL)
++					clear_orientation_dwell (data);
+ 				g_clear_object (&UDEV_DEVICE_FOR_TYPE(i));
+ 				driver_close (DEVICE_FOR_TYPE(i));
+ 				DEVICE_FOR_TYPE(i) = NULL;
+diff -ruN a/src/orientation.c b/src/orientation.c
+--- a/src/orientation.c	1970-01-01 03:00:01.000000000 +0300
++++ b/src/orientation.c	2026-12-24 07:44:44.352394350 +0300
+@@ -84,6 +84,7 @@
+ 
+ #define THRESHOLD_LANDSCAPE  35
+ #define THRESHOLD_PORTRAIT  35
++#define THRESHOLD_HYSTERESIS 5
+ #define THRESHOLD_FACE_DOWN  70
+ #define THRESHOLD_TILT  20
+ #define TILT_MAX  90
+@@ -142,12 +143,22 @@
+         portrait_rotation  = round(atan2(x, sqrt(y * y + z * z)) * RADIANS_TO_DEGREES);
+         landscape_rotation = round(atan2(y, sqrt(x * x + z * z)) * RADIANS_TO_DEGREES);
+ 
++        int portrait_threshold = THRESHOLD_PORTRAIT;
++        int landscape_threshold = THRESHOLD_LANDSCAPE;
++
+         /* Don't change orientation if we are on the common border of two thresholds */
+         if (abs(portrait_rotation) > THRESHOLD_PORTRAIT && abs(landscape_rotation) > THRESHOLD_LANDSCAPE)
+                 return prev;
+ 
++        if (prev != ORIENTATION_UNDEFINED) {
++                if (prev == ORIENTATION_NORMAL || prev == ORIENTATION_BOTTOM_UP)
++                        portrait_threshold += THRESHOLD_HYSTERESIS;
++                else
++                        landscape_threshold += THRESHOLD_HYSTERESIS;
++        }
++
+         /* Portrait check */
+-        if (abs(portrait_rotation) > THRESHOLD_PORTRAIT) {
++        if (abs(portrait_rotation) > portrait_threshold) {
+                 ret = (portrait_rotation > 0) ? ORIENTATION_LEFT_UP : ORIENTATION_RIGHT_UP;
+ 
+                 /* Some threshold to switching between portrait modes */
+@@ -159,7 +170,7 @@
+ 
+         } else {
+                 /* Landscape check */
+-                if (abs(landscape_rotation) > THRESHOLD_LANDSCAPE) {
++                if (abs(landscape_rotation) > landscape_threshold) {
+                         ret = (landscape_rotation > 0) ? ORIENTATION_BOTTOM_UP : ORIENTATION_NORMAL;
+ 
+                         /* Some threshold to switching between landscape modes */

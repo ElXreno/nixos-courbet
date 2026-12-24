@@ -116,7 +116,12 @@ let
     echo 0 >${root}/socinfo/platform_version
     ln -sfn /sys/class/backlight/ae94000.dsi.0 ${root}/backlight
     install -d -m 0755 ${root}/display
-    echo 90 >${root}/display/dynamic_fps
+    if [ -e /sys/bus/mipi-dsi/devices/ae94000.dsi.0/dynamic_fps ]; then
+      ln -sfn /sys/bus/mipi-dsi/devices/ae94000.dsi.0/dynamic_fps ${root}/display/dynamic_fps
+    else
+      rm -f ${root}/display/dynamic_fps
+      echo 90 >${root}/display/dynamic_fps
+    fi
     install -d -m 0755 -o fastrpc -g fastrpc ${root}/registry ${root}/registry/registry
     if [ -d ${persist}/sensors/registry/registry ]; then
       src=${persist}/sensors/registry
@@ -241,6 +246,7 @@ in
             hash = "sha256-TO6dSoK3KWPthWBTn7YzGyLtfGFn2sgkdVHQUlLdAq0=";
           })
           ../../patches/iio-sensor-proxy-claim-before-open.patch
+          ../../patches/iio-sensor-proxy-orientation-dwell-hysteresis.patch
         ];
       });
     };

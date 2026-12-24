@@ -34,11 +34,25 @@ let
         --replace-fail '${entry "xiaomi,curtana"}' '${entry "xiaomi,courbet"}${entry "xiaomi,curtana"}'
     '';
   });
+  plasmaPreset = pkgs.writeTextDir "share/plasma-mobile-device-presets/xiaomi,courbet.conf" ''
+    [Device]
+    name=Xiaomi Mi 11 Lite 4G
+
+    [Panels]
+    statusBarHeight=104
+    leftPadding=16
+    rightPadding=140
+  '';
 in
 {
-  config = lib.mkIf config.services.desktopManager.phosh.enable {
-    services.desktopManager.phosh.package = lib.mkDefault (
-      (pkgs.phosh.override { inherit gmobile; }).overrideAttrs { doCheck = false; }
-    );
-  };
+  config = lib.mkMerge [
+    (lib.mkIf config.services.desktopManager.phosh.enable {
+      services.desktopManager.phosh.package = lib.mkDefault (
+        (pkgs.phosh.override { inherit gmobile; }).overrideAttrs { doCheck = false; }
+      );
+    })
+    (lib.mkIf config.services.desktopManager.plasma6.enable {
+      environment.systemPackages = [ plasmaPreset ];
+    })
+  ];
 }

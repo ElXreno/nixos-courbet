@@ -128,6 +128,7 @@ in
     ./camera.nix
     ./charge-limit.nix
     ./gpu.nix
+    ./haptics.nix
     ./ipa.nix
     ./panel.nix
     ./sensors.nix
