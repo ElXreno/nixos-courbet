@@ -3,7 +3,7 @@
   src,
   patches ? [
     ./patches/0001-feat-dts-add-sm7150-xiaomi-courbet-devicetree.patch
-    ./patches/0002-feat-pxe-add-arrow-key-bootmenu-navigation.patch
+    ./patches/0002-feat-pxe-add-centered-arrow-key-bootmenu-navigation.patch
     ./patches/0003-feat-courbet-add-config-and-NixOS-extlinux-env.patch
   ],
 }:

@@ -67,7 +67,7 @@ in
 
     (lib.mkIf (cfg.bootloader == "uboot-extlinux") {
       boot.loader = {
-        timeout = lib.mkDefault 2;
+        timeout = lib.mkDefault 5;
         generic-extlinux-compatible = {
           enable = true;
           configurationLimit = lib.mkDefault 20;

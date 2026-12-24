@@ -1,0 +1,482 @@
+From 437c64a01f8329be0f8e57186d7a34e4eb25cb50 Mon Sep 17 00:00:00 2001
+From: ElXreno <elxreno@gmail.com>
+Date: Thu, 24 Dec 2026 09:56:45 +0300
+Subject: [PATCH 2/3] feat(pxe): add centered arrow-key bootmenu navigation
+
+---
+ boot/pxe_utils.c | 235 ++++++++++++++++++++++++++++++++++++++++++++---
+ cmd/bootmenu.c   |  27 ++++--
+ common/menu.c    |  42 ++++++++-
+ include/menu.h   |   4 +
+ 4 files changed, 284 insertions(+), 24 deletions(-)
+
+diff --git a/boot/pxe_utils.c b/boot/pxe_utils.c
+index 836e4eb526c..ca5a7f0c72d 100644
+--- a/boot/pxe_utils.c
++++ b/boot/pxe_utils.c
+@@ -6,6 +6,7 @@
+ 
+ #define LOG_CATEGORY	LOGC_BOOT
+ 
++#include <ansi.h>
+ #include <bootflow.h>
+ #include <command.h>
+ #include <dm.h>
+@@ -1628,9 +1629,201 @@ static void boot_unattempted_labels(struct pxe_context *ctx,
+ 	}
+ }
+ 
+-void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
++#define PXE_MENU_MAX_VISIBLE 36
++#define PXE_MENU_BOX_WIDTH   57
++
++static int pxe_menu_bootmenu_choice(struct pxe_menu *cfg,
++				    struct pxe_label **choicep)
+ {
+-	void *choice;
++	struct pxe_label **labels;
++	struct pxe_label *label;
++	struct list_head *pos;
++	struct bootmenu_data bm;
++	struct cli_ch_state cch;
++	const char *label_override;
++	const char *title;
++	const char *help = "Vol Up/Down: move | Power: select";
++	char sep[PXE_MENU_BOX_WIDTH + 1];
++	int n = 0, total, vis, top = 0, roff, coff, left, tlen;
++	int default_idx = 0, override_idx = -1;
++	bool need_redraw = true;
++	int ret = -EINTR;
++
++	list_for_each(pos, &cfg->labels)
++		n++;
++
++	if (!n)
++		return -ENOENT;
++
++	labels = calloc(n, sizeof(*labels));
++	if (!labels)
++		return -ENOMEM;
++
++	label_override = env_get("pxe_label_override");
++
++	n = 0;
++	list_for_each(pos, &cfg->labels) {
++		label = list_entry(pos, struct pxe_label, list);
++		snprintf(label->num, sizeof(label->num), "%d", n + 1);
++		labels[n] = label;
++		if (cfg->default_label &&
++		    !strcmp(label->name, cfg->default_label))
++			default_idx = n;
++		if (label_override && !strcmp(label->name, label_override))
++			override_idx = n;
++		n++;
++	}
++
++	if (override_idx >= 0)
++		default_idx = override_idx;
++
++	if (!cfg->prompt) {
++		*choicep = labels[default_idx];
++		free(labels);
++		return 1;
++	}
++
++	total = n + 1;
++	vis = min(total, PXE_MENU_MAX_VISIBLE);
++	bootmenu_get_layout(vis + 5, PXE_MENU_BOX_WIDTH, &roff, &coff);
++	left = coff + 1;
++
++	bm.delay = cfg->timeout > 0 ? DIV_ROUND_UP(cfg->timeout, 10) : -1;
++	bm.active = default_idx;
++	bm.last_active = -1;
++	bm.count = vis;
++	bm.row_off = roff;
++	bm.col_off = coff;
++	bm.first = NULL;
++
++	if (bm.active >= vis)
++		top = bm.active - vis + 1;
++
++	title = (cfg->title && cfg->title[0] && cfg->title[0] != '-') ?
++		cfg->title : "NixOS Boot Menu";
++	tlen = min_t(int, strlen(title), PXE_MENU_BOX_WIDTH - 4);
++	memset(sep, '-', PXE_MENU_BOX_WIDTH);
++	sep[PXE_MENU_BOX_WIDTH] = '\0';
++
++	cli_ch_init(&cch);
++
++	puts(ANSI_CURSOR_HIDE);
++	puts(ANSI_CLEAR_CONSOLE);
++	printf(ANSI_CURSOR_POSITION, roff + 2,
++	       left + (PXE_MENU_BOX_WIDTH - tlen) / 2);
++	printf("%.*s", tlen, title);
++	printf(ANSI_CURSOR_POSITION, roff + 3, left);
++	puts(sep);
++	printf(ANSI_CURSOR_POSITION, roff + vis + 6,
++	       left + (PXE_MENU_BOX_WIDTH - (int)strlen(help)) / 2);
++	puts(help);
++
++	while (1) {
++		enum bootmenu_key key;
++		int i;
++
++		if (need_redraw) {
++			for (i = 0; i < vis; i++) {
++				int idx = top + i;
++				const char *text;
++
++				printf(ANSI_CURSOR_POSITION, roff + i + 4, 1);
++				puts(ANSI_CLEAR_LINE);
++				printf(ANSI_CURSOR_POSITION, roff + i + 4,
++				       left);
++
++				if (idx == bm.active)
++					puts(ANSI_COLOR_REVERSE);
++
++				if (idx < n) {
++					text = labels[idx]->menu ?
++					       labels[idx]->menu :
++					       labels[idx]->name;
++				} else {
++					text = "Back / Rescue menu";
++				}
++
++				printf(" %c %-53.53s ",
++				       idx == bm.active ? '>' : ' ', text);
++
++				if (idx == bm.active)
++					puts(ANSI_COLOR_RESET);
++			}
++
++			if (total > vis) {
++				char pg[24];
++				int plen;
++
++				plen = snprintf(pg, sizeof(pg), "[%d-%d / %d]",
++						top + 1, top + vis, total);
++				printf(ANSI_CURSOR_POSITION, roff + vis + 4, 1);
++				puts(ANSI_CLEAR_LINE);
++				printf(ANSI_CURSOR_POSITION, roff + vis + 4,
++				       left + (PXE_MENU_BOX_WIDTH - plen) / 2);
++				puts(pg);
++			}
++
++			need_redraw = false;
++		}
++
++		if (bm.delay >= 0)
++			key = bootmenu_autoboot_loop(&bm, &cch);
++		else
++			key = bootmenu_loop(&bm, &cch);
++
++		switch (key) {
++		case BKEY_UP:
++			if (bm.active > 0) {
++				bm.active--;
++				if (bm.active < top)
++					top = bm.active;
++				need_redraw = true;
++			}
++			break;
++		case BKEY_DOWN:
++			if (bm.active < total - 1) {
++				bm.active++;
++				if (bm.active >= top + vis)
++					top = bm.active - vis + 1;
++				need_redraw = true;
++			}
++			break;
++		case BKEY_SHORTCUT:
++			if (cch.shortcut_key < 0) {
++				ret = -EINTR;
++				goto out;
++			}
++			if (cch.shortcut_key >= n)
++				break;
++			bm.active = cch.shortcut_key;
++			fallthrough;
++		case BKEY_SELECT:
++			if (bm.active == n) {
++				ret = -EINTR;
++				goto out;
++			}
++			*choicep = labels[bm.active];
++			ret = 1;
++			goto out;
++		case BKEY_QUIT:
++			ret = -EINTR;
++			goto out;
++		default:
++			break;
++		}
++	}
++
++out:
++	puts(ANSI_CURSOR_SHOW);
++	puts(ANSI_CLEAR_CONSOLE);
++	printf(ANSI_CURSOR_POSITION, roff ? 6 : 1, 1);
++	free(labels);
++	return ret;
++}
++
++static int handle_pxe_menu_rc(struct pxe_context *ctx, struct pxe_menu *cfg)
++{
++	void *choice = NULL;
+ 	struct menu *m;
+ 	int err;
+ 
+@@ -1655,12 +1848,19 @@ void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
+ 		}
+ 	}
+ 
+-	m = pxe_menu_to_menu(cfg);
+-	if (!m)
+-		return;
++	if (IS_ENABLED(CONFIG_BUTTON_KEYBOARD) && IS_ENABLED(CONFIG_CMD_BOOTMENU)) {
++		struct pxe_label *sel = NULL;
++
++		err = pxe_menu_bootmenu_choice(cfg, &sel);
++		choice = sel;
++	} else {
++		m = pxe_menu_to_menu(cfg);
++		if (!m)
++			return -ENOMEM;
+ 
+-	err = menu_get_choice(m, &choice);
+-	menu_destroy(m);
++		err = menu_get_choice(m, &choice);
++		menu_destroy(m);
++	}
+ 
+ 	/*
+ 	 * err == 1 means we got a choice back from menu_get_choice.
+@@ -1676,12 +1876,20 @@ void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
+ 	if (err == 1) {
+ 		err = label_boot(ctx, choice);
+ 		if (!err)
+-			return;
++			return 0;
++		if (cfg->prompt && cfg->timeout == 0)
++			return 1;
+ 	} else if (err != -ENOENT) {
+-		return;
++		return err == -EINTR ? 0 : 1;
+ 	}
+ 
+ 	boot_unattempted_labels(ctx, cfg);
++	return 1;
++}
++
++void handle_pxe_menu(struct pxe_context *ctx, struct pxe_menu *cfg)
++{
++	handle_pxe_menu_rc(ctx, cfg);
+ }
+ 
+ int pxe_setup_ctx(struct pxe_context *ctx, struct cmd_tbl *cmdtp,
+@@ -1725,6 +1933,7 @@ void pxe_destroy_ctx(struct pxe_context *ctx)
+ int pxe_process(struct pxe_context *ctx, ulong pxefile_addr_r, bool prompt)
+ {
+ 	struct pxe_menu *cfg;
++	int ret;
+ 
+ 	cfg = parse_pxefile(ctx, pxefile_addr_r);
+ 	if (!cfg) {
+@@ -1732,12 +1941,14 @@ int pxe_process(struct pxe_context *ctx, ulong pxefile_addr_r, bool prompt)
+ 		return 1;
+ 	}
+ 
+-	if (prompt)
++	if (prompt) {
+ 		cfg->prompt = 1;
++		cfg->timeout = 0;
++	}
+ 
+-	handle_pxe_menu(ctx, cfg);
++	ret = handle_pxe_menu_rc(ctx, cfg);
+ 
+ 	destroy_pxe_menu(cfg);
+ 
+-	return 0;
++	return ret;
+ }
+diff --git a/cmd/bootmenu.c b/cmd/bootmenu.c
+index d3108778c6f..bdcc8ceb7ae 100644
+--- a/cmd/bootmenu.c
++++ b/cmd/bootmenu.c
+@@ -71,12 +71,13 @@ static void bootmenu_print_entry(void *data)
+ 	 * Move cursor to line where the entry will be drown (entry->num)
+ 	 * First 3 lines contain bootmenu header + 1 empty line
+ 	 */
+-	printf(ANSI_CURSOR_POSITION, entry->num + 4, 7);
++	printf(ANSI_CURSOR_POSITION, entry->menu->row_off + entry->num + 4,
++	       entry->menu->col_off + 1);
+ 
+ 	if (reverse)
+ 		puts(ANSI_COLOR_REVERSE);
+ 
+-	printf("%s", entry->title);
++	printf(" %-55.55s ", entry->title);
+ 
+ 	if (reverse)
+ 		puts(ANSI_COLOR_RESET);
+@@ -456,6 +457,8 @@ static struct bootmenu_data *bootmenu_create(int uefi, int delay)
+ 	}
+ 
+ 	menu->count = i;
++	bootmenu_get_layout(menu->count + 5, 57, &menu->row_off,
++			    &menu->col_off);
+ 
+ 	if ((menu->active >= menu->count)||(menu->active < 0)) { //ensure active menuitem is inside menu
+ 		printf("active menuitem (%d) is outside menu (0..%d)\n",menu->active,menu->count-1);
+@@ -479,21 +482,23 @@ static void menu_display_statusline(struct menu *m)
+ 
+ 	menu = entry->menu;
+ 
+-	printf(ANSI_CURSOR_POSITION, 1, 1);
++	int off = menu->row_off;
++	int col = menu->col_off + 1;
++
++	printf(ANSI_CURSOR_POSITION, off + 1, 1);
+ 	puts(ANSI_CLEAR_LINE);
+-	printf(ANSI_CURSOR_POSITION, 2, 3);
++	printf(ANSI_CURSOR_POSITION, off + 2, col + 16);
+ 	puts("*** U-Boot Boot Menu ***");
+ 	puts(ANSI_CLEAR_LINE_TO_END);
+-	printf(ANSI_CURSOR_POSITION, 3, 1);
++	printf(ANSI_CURSOR_POSITION, off + 3, 1);
+ 	puts(ANSI_CLEAR_LINE);
+ 
+-	/* First 3 lines are bootmenu header + 2 empty lines between entries */
+-	printf(ANSI_CURSOR_POSITION, menu->count + 5, 1);
++	printf(ANSI_CURSOR_POSITION, off + menu->count + 5, 1);
+ 	puts(ANSI_CLEAR_LINE);
+-	printf(ANSI_CURSOR_POSITION, menu->count + 6, 3);
++	printf(ANSI_CURSOR_POSITION, off + menu->count + 6, col + 3);
+ 	puts("Press UP/DOWN to move, ENTER to select, ESC to quit");
+ 	puts(ANSI_CLEAR_LINE_TO_END);
+-	printf(ANSI_CURSOR_POSITION, menu->count + 7, 1);
++	printf(ANSI_CURSOR_POSITION, off + menu->count + 7, 1);
+ 	puts(ANSI_CLEAR_LINE);
+ }
+ 
+@@ -532,6 +537,7 @@ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ {
+ 	int cmd_ret;
+ 	int init = 0;
++	int row_off = 0;
+ 	void *choice = NULL;
+ 	char *title = NULL;
+ 	char *command = NULL;
+@@ -564,6 +570,7 @@ static enum bootmenu_ret bootmenu_show(int uefi, int delay)
+ 	bootmenu = bootmenu_create(uefi, delay);
+ 	if (!bootmenu)
+ 		return BOOTMENU_RET_FAIL;
++	row_off = bootmenu->row_off;
+ 
+ 	menu = menu_create(NULL, bootmenu->delay, 1, menu_display_statusline,
+ 			   bootmenu_print_entry, bootmenu_choice_entry,
+@@ -629,7 +636,7 @@ cleanup:
+ 	if (init) {
+ 		puts(ANSI_CURSOR_SHOW);
+ 		puts(ANSI_CLEAR_CONSOLE);
+-		printf(ANSI_CURSOR_POSITION, 1, 1);
++		printf(ANSI_CURSOR_POSITION, row_off ? 6 : 1, 1);
+ 	}
+ 
+ 	if (title && command) {
+diff --git a/common/menu.c b/common/menu.c
+index ae5afa14766..af375b7050f 100644
+--- a/common/menu.c
++++ b/common/menu.c
+@@ -12,6 +12,10 @@
+ #include <linux/delay.h>
+ #include <linux/list.h>
+ #include <watchdog.h>
++#if CONFIG_IS_ENABLED(VIDEO)
++#include <dm.h>
++#include <video_console.h>
++#endif
+ 
+ #include "menu.h"
+ 
+@@ -460,6 +464,37 @@ static int bootmenu_conv_shortcut_key(struct bootmenu_data *menu, int ichar)
+ 	return shortcut_key;
+ }
+ 
++void bootmenu_get_layout(int height, int width, int *row_off, int *col_off)
++{
++	int roff = 0, coff = 0;
++
++#if CONFIG_IS_ENABLED(VIDEO)
++	struct udevice *dev;
++
++	if (!uclass_first_device_err(UCLASS_VIDEO_CONSOLE, &dev)) {
++		struct vidconsole_priv *priv = dev_get_uclass_priv(dev);
++
++		if (priv && priv->rows > height + 6) {
++			int max_roff = priv->rows - height - 3;
++
++			roff = (priv->rows - height) / 2 - 2;
++			if (roff < 5)
++				roff = 5;
++			if (roff > max_roff)
++				roff = max_roff;
++			if (roff < 0)
++				roff = 0;
++		}
++		if (priv && priv->cols > width + 2)
++			coff = (priv->cols - width) / 2;
++	}
++#endif
++	if (row_off)
++		*row_off = roff;
++	if (col_off)
++		*col_off = coff;
++}
++
+ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 					 struct cli_ch_state *cch)
+ {
+@@ -470,7 +505,9 @@ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 		int ichar;
+ 
+ 		if (ansi)
+-			printf(ANSI_CURSOR_POSITION, menu->count + 5, 3);
++			printf(ANSI_CURSOR_POSITION,
++			       menu->row_off + menu->count + 5,
++			       menu->col_off + 2);
+ 		printf("Hit any key to stop autoboot: %d ", menu->delay);
+ 		for (i = 0; i < 100; ++i) {
+ 			if (!tstc()) {
+@@ -516,7 +553,8 @@ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 	}
+ 
+ 	if (ansi)
+-		printf(ANSI_CURSOR_POSITION ANSI_CLEAR_LINE, menu->count + 5, 1);
++		printf(ANSI_CURSOR_POSITION ANSI_CLEAR_LINE,
++		       menu->row_off + menu->count + 5, 1);
+ 
+ 	if (menu->delay == 0)
+ 		key = BKEY_SELECT;
+diff --git a/include/menu.h b/include/menu.h
+index 54ff3b2e17a..88a45d88a8a 100644
+--- a/include/menu.h
++++ b/include/menu.h
+@@ -42,9 +42,13 @@ struct bootmenu_data {
+ 	int active;			/* active menu entry */
+ 	int last_active;		/* last active menu entry */
+ 	int count;			/* total count of menu entries */
++	int row_off;
++	int col_off;
+ 	struct bootmenu_entry *first;	/* first menu entry */
+ };
+ 
++void bootmenu_get_layout(int height, int width, int *row_off, int *col_off);
++
+ /** enum bootmenu_key - keys that can be returned by the bootmenu */
+ enum bootmenu_key {
+ 	BKEY_NONE = 0,
+-- 
+2.56.1
+
